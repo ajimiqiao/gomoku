@@ -282,7 +282,7 @@
       </div>
 
       <div class="meta" id="meta">
-        <div>AI 搜索：<b id="mDepth">—</b> 层 · <b id="mNodes">—</b> 节点</div>
+        <div id="mLine">AI 搜索：<b>—</b></div>
         <div>用时 <b id="mTime">—</b> 秒 · 手数 <b id="mMove">0</b></div>
       </div>
 
@@ -328,7 +328,7 @@
       winCells: null,
       level: 'hard',
       anim: null,
-      stats: { depth: '-', nodes: '-', time: '-' }
+      stats: { depth: '-', nodes: '-', time: '-', reason: '' }
     };
 
     /* ---------------- 画布尺寸 ---------------- */
@@ -642,9 +642,24 @@
       dot.className = 'dot' + (mode ? ' ' + mode : '');
     }
 
+    var REASON_LABEL = {
+      win: '一手成五',
+      block: '必须挡五',
+      vcf: '算杀成功',
+      'vcf-def': '破掉对手连环杀',
+      opening: '开局布局',
+      search: '搜索'
+    };
+
     function updateMeta() {
-      document.getElementById('mDepth').textContent = state.stats.depth;
-      document.getElementById('mNodes').textContent = state.stats.nodes;
+      var line = document.getElementById('mLine');
+      var why = REASON_LABEL[state.stats.reason];
+      if (why && state.stats.reason !== 'search') {
+        line.innerHTML = 'AI：<b>' + why + '</b>';
+      } else {
+        line.innerHTML = 'AI 搜索：<b>' + state.stats.depth + '</b> 层 · <b>' +
+          state.stats.nodes + '</b> 节点';
+      }
       document.getElementById('mTime').textContent = state.stats.time;
       document.getElementById('mMove').textContent = engine.moves.length;
     }
@@ -707,6 +722,7 @@
           state.stats.depth = r.depth > 0 ? r.depth : '—';
           state.stats.nodes = r.nodes > 10000 ? (r.nodes / 10000).toFixed(1) + ' 万' : String(r.nodes);
           state.stats.time = (dt / 1000).toFixed(2);
+          state.stats.reason = r.reason;
 
           state.thinking = false;
           canvas.classList.remove('thinking');
@@ -751,7 +767,7 @@
       state.hint = -1;
       state.winCells = null;
       state.anim = null;
-      state.stats = { depth: '—', nodes: '—', time: '—' };
+      state.stats = { depth: '—', nodes: '—', time: '—', reason: '' };
       overlay.classList.remove('show');
       canvas.classList.remove('thinking');
       state.turn = BLACK;
