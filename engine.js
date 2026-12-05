@@ -343,6 +343,7 @@
     var rootBest = -1;
     var rootFilter = null;      // 无敌模式的根着法白名单
     var rootBreadth = 0;        // 根节点候选宽度（0 = 用默认 12）
+    var ROOT_FILTER_W = 32;     // 有白名单时先生成的根候选数（过滤后再截断）
 
     function negamax(depth, alpha, beta, color, ply, ext) {
       ext = ext || 0;
@@ -356,14 +357,25 @@
       var extending = false;
       var list;
       if (depth > 0) {
-        var probe = ttProbe(depth, alpha, beta, ply);
-        if (probe !== null) return probe;
+        // 根节点绝不走置换表「直接返回」：上一手的搜索很可能把当前局面存过（深度还不小），
+        // 一旦在这里 return，rootBest 就不会被设置，整轮迭代变成空转，最后退回启发式首选。
+        if (ply !== 0) {
+          var probe = ttProbe(depth, alpha, beta, ply);
+          if (probe !== null) return probe;
+        }
         ttMv = (ttKey[hash1 & TT_MASK] === hash2) ? ttMove[hash1 & TT_MASK] : -1;
-        list = genMoves(color, (ply === 0 && rootBreadth) ? rootBreadth : (depth >= 4 ? 12 : 9));
+        // 根节点：先按白名单过滤，再截断。顺序反了会把「安全但启发分不高」的着法整批丢掉，
+        // 极端情况下根列表直接变空 → 搜索一层都没算 → 退回启发式首选（就是「乱下」）。
+        var rootWide = (ply === 0 && rootFilter) ? Math.max(ROOT_FILTER_W, rootBreadth || 0) : 0;
+        list = genMoves(color,
+          rootWide ? rootWide
+            : ((ply === 0 && rootBreadth) ? rootBreadth : (depth >= 4 ? 12 : 9)));
         if (ply === 0 && rootFilter) {
           var keep = [];
           for (var q = 0; q < list.length; q++) if (rootFilter.indexOf(list[q].p) >= 0) keep.push(list[q]);
           list = keep;
+          var cap = rootBreadth || 12;
+          if (list.length > cap) list.length = cap;
         }
       } else {
         // 末端「冲四延伸」：只沿强制着法（成五/冲四）再往下算，避免被连续冲四做死
@@ -558,9 +570,11 @@
       var best = -1, bestScore = 0, reachedDepth = 1;
       var first = genMoves(color, 18);
       if (first.length) { best = first[0].p; bestScore = 0; }
+      var streak = 0, prevBest = -1;
 
       for (var depth = 2; depth <= maxDepth; depth++) {
         rootBest = -1;
+        var itStart = now();
         var score = negamax(depth, -INF, INF, color, 0);
         if (aborted) {
           // keep the deepest fully completed iteration
@@ -568,6 +582,7 @@
           break;
         }
         if (rootBest >= 0) {
+          if (rootBest === prevBest) streak++; else { streak = 1; prevBest = rootBest; }
           best = rootBest;
           bestScore = score;
           reachedDepth = depth;
@@ -577,6 +592,13 @@
         }
         if (score > WIN_SCORE - 1000) break;
         if (now() > deadline) break;
+
+        // 提前收手：着法已经连续三层没变，且预算用掉了三分之一 → 再深也只是重复同一结论
+        var elapsed = now() - t0;
+        if (streak >= 3 && elapsed >= timeMs * 0.33) break;
+        // 下一层几乎肯定算不完（本层耗时已经比剩余预算的三分之一还多）→ 不如就停在这里
+        var itTime = now() - itStart;
+        if (itTime * 3 > deadline - now()) break;
       }
 
       return {
