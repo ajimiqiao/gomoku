@@ -725,6 +725,7 @@
 
     /* ---------------- AI 调度 ---------------- */
     var worker = null, workerBroken = false, thinkTag = 0, thinkTimer = null, busySince = 0, thinkWatch = null;
+    var liveDepth = 0, liveNodes = 0;
 
     function makeWorker() {
       if (worker || workerBroken) return worker;
@@ -734,6 +735,11 @@
           var d = ev.data;
           if (!d || d.tag !== thinkTag) return;     // 过期的结果（已悔棋/重开）直接丢
           if (d.type === 'error') { workerBroken = true; fallbackThink(d.tag); return; }
+          if (d.type === 'depth') {                 // 每算完一层，报一下进度，让人看到它在动
+            liveDepth = d.depth;
+            liveNodes = d.nodes;
+            return;
+          }
           finishThink(d);
         };
         worker.onerror = function () {
@@ -785,7 +791,8 @@
       var el = (performance.now() - busySince) / 1000;
       var pct = Math.min(0.95, el / (cfg.time / 1000));
       document.getElementById('bar').style.width = (6 + pct * 90).toFixed(1) + '%';
-      statusSub.textContent = '已算 ' + el.toFixed(1) + ' 秒 · 最多 ' + (cfg.time / 1000) + ' 秒';
+      var extra = liveDepth ? ' · 第 ' + liveDepth + ' 层' : '';
+      statusSub.textContent = el.toFixed(1) + ' 秒' + extra + ' · 上限 ' + (cfg.time / 1000) + ' 秒';
       thinkTimer = requestAnimationFrame(tickThinking);
     }
 
@@ -798,6 +805,7 @@
       document.getElementById('bar').style.width = '6%';
       var cfg = levels[state.level];
       busySince = performance.now();
+      liveDepth = 0; liveNodes = 0;
       thinkTag++;
       var tag = thinkTag;
       var moves = engine.moves.map(function (m) { return { p: m.p, c: m.c }; });   // 克隆一份给 Worker
