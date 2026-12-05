@@ -472,7 +472,7 @@
     }
 
     /* ---------------- public: best move ---------------- */
-    function bestMove(color, timeMs, maxDepth, strong) {
+    function bestMove(color, timeMs, maxDepth, strong, onDepth) {
       timeMs = timeMs || 1000;
       maxDepth = maxDepth || 16;
       strong = !!strong;
@@ -569,6 +569,9 @@
           best = rootBest;
           bestScore = score;
           reachedDepth = depth;
+          if (onDepth) {           // 给界面用：每算完一层就报一次进度
+            try { onDepth(depth, nodes, now() - t0, rootBest); } catch (e) { /* 界面出错不影响搜索 */ }
+          }
         }
         if (score > WIN_SCORE - 1000) break;
         if (now() > deadline) break;
