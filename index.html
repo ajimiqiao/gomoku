@@ -674,6 +674,7 @@
       vcf: '算杀成功',
       'vcf-def': '破掉对手连环杀',
       opening: '开局布局',
+      lost: '认输了',
       search: '搜索'
     };
 
@@ -725,14 +726,22 @@
 
     /* ---------------- AI 调度 ---------------- */
     var worker = null, workerBroken = false, thinkTag = 0, thinkTimer = null, busySince = 0, thinkWatch = null;
+    var workerReady = false, workerPing = null;
     var liveDepth = 0, liveNodes = 0;
 
     function makeWorker() {
       if (worker || workerBroken) return worker;
+      workerReady = false;
       try {
         worker = new Worker('worker.js');
         worker.onmessage = function (ev) {
           var d = ev.data;
+          // 握手：Worker 脚本真的加载起来了。收不到就只能退回主线程，否则要干等到看门狗超时。
+          if (d && d.type === 'ready') {
+            workerReady = true;
+            if (workerPing) { clearTimeout(workerPing); workerPing = null; }
+            return;
+          }
           if (!d || d.tag !== thinkTag) return;     // 过期的结果（已悔棋/重开）直接丢
           if (d.type === 'error') { workerBroken = true; fallbackThink(d.tag); return; }
           if (d.type === 'depth') {                 // 每算完一层，报一下进度，让人看到它在动
@@ -747,6 +756,13 @@
           workerBroken = true; killWorker();
           if (state.thinking) fallbackThink(thinkTag);
         };
+        // 800ms 内没收到 ready（file://、脚本 404、被拦截...）→ 判定不可用，立刻改走主线程
+        workerPing = setTimeout(function () {
+          workerPing = null;
+          if (workerReady) return;
+          workerBroken = true; killWorker();
+          if (state.thinking) fallbackThink(thinkTag);
+        }, 800);
       } catch (e) {
         workerBroken = true;                        // file:// 下可能建不出 Worker，退回主线程
         worker = null;
@@ -783,6 +799,8 @@
     // 掐掉后台正在跑的那一步：只能终止线程重开，否则新任务会排在旧任务后面
     function killWorker() {
       if (worker) { try { worker.terminate(); } catch (e) { /* ignore */ } worker = null; }
+      workerReady = false;
+      if (workerPing) { clearTimeout(workerPing); workerPing = null; }
     }
 
     function tickThinking() {
@@ -808,7 +826,7 @@
       liveDepth = 0; liveNodes = 0;
       thinkTag++;
       var tag = thinkTag;
-      var moves = engine.moves.map(function (m) { return { p: m.p, c: m.c }; });   // 克隆一份给 Worker
+      var moves = engine.moves.map(function (m) { return { p: m.p, c: (m.color != null ? m.color : m.c) }; });   // 克隆一份给 Worker
 
       if (thinkTimer) cancelAnimationFrame(thinkTimer);
       thinkTimer = requestAnimationFrame(tickThinking);
@@ -836,6 +854,19 @@
         state.stats.nodes = r.nodes > 10000 ? (r.nodes / 10000).toFixed(1) + ' 万' : String(r.nodes);
         state.stats.time = (r.ms / 1000).toFixed(2);
         state.stats.reason = r.reason;
+      }
+      // AI 认输：对手（人类）已经形成活四/双四，或者能连环冲四成杀，这盘没救了
+      if (r.reason === 'lost') {
+        state.over = true;
+        state.thinking = false;
+        state.winCells = null;
+        draw();
+        overBig.textContent = '你赢了';
+        overSmall.textContent = 'AI 认输 · 挡不住你的活四 / 连环杀了';
+        overlay.classList.add('show');
+        setStatus('你赢了', 'AI 认输 · 已无法防守', 'over');
+        updateMeta();
+        return;
       }
       if (r.move >= 0 && engine.board[r.move] === 0) {
         var finished = applyMove(r.move, state.aiColor);
