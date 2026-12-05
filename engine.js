@@ -122,7 +122,11 @@
   /* ================================================================== *
    * Engine factory
    * ================================================================== */
-  function createEngine() {
+  function createEngine(opts) {
+    opts = opts || {};
+    var QEXT = opts.qext === undefined ? 0 : opts.qext;        // 末端冲四延伸层数（0 = 关）
+    var VCFDEF = opts.vcfdef === undefined ? true : opts.vcfdef; // 对手 VCF 防守
+
     var board = new Int8Array(NN);
     var cand = new Uint8Array(NN);          // number of stones within distance 2
     var lineScore = new Float64Array(lines.length);
@@ -339,20 +343,30 @@
     var aborted = false;
     var rootBest = -1;
 
-    function negamax(depth, alpha, beta, color, ply) {
+    function negamax(depth, alpha, beta, color, ply, ext) {
+      ext = ext || 0;
       nodes++;
       if ((nodes & 2047) === 0 && now() > deadline) { aborted = true; return 0; }
       if (aborted) return 0;
 
-      var probe = ttProbe(depth, alpha, beta, ply);
-      if (probe !== null) return probe;
-      var ttMv = (ttKey[hash1 & TT_MASK] === hash2) ? ttMove[hash1 & TT_MASK] : -1;
+      var evalFor = (color === BLACK ? total : -total);
 
-      if (depth <= 0) return color === BLACK ? total : -total;
-
-      var limit = depth >= 4 ? 12 : 9;
-      var list = genMoves(color, limit);
-      if (list.length === 0) return color === BLACK ? total : -total;
+      var ttMv = -1;
+      var extending = false;
+      var list;
+      if (depth > 0) {
+        var probe = ttProbe(depth, alpha, beta, ply);
+        if (probe !== null) return probe;
+        ttMv = (ttKey[hash1 & TT_MASK] === hash2) ? ttMove[hash1 & TT_MASK] : -1;
+        list = genMoves(color, depth >= 4 ? 12 : 9);
+      } else {
+        // 末端「冲四延伸」：只沿强制着法（成五/冲四）再往下算，避免被连续冲四做死
+        if (ext >= QEXT) return evalFor;
+        list = fourMoves(color, 6);
+        if (list.length === 0) return evalFor;
+        extending = true;
+      }
+      if (list.length === 0) return evalFor;
 
       // put the TT move first
       if (ttMv >= 0) {
@@ -368,6 +382,8 @@
       var bestMove = -1;
       var alpha0 = alpha;
       var opp = otherColor(color);
+      var nextDepth = extending ? 0 : depth - 1;
+      var nextExt = extending ? ext + 1 : ext;
 
       for (var j = 0; j < list.length; j++) {
         var p = list[j].p;
@@ -376,7 +392,7 @@
         if (makesFive(p, color)) {
           v = WIN_SCORE - ply;
         } else {
-          v = -negamax(depth - 1, -beta, -alpha, opp, ply + 1);
+          v = -negamax(nextDepth, -beta, -alpha, opp, ply + 1, nextExt);
         }
         unmake();
         if (aborted) return 0;
@@ -389,8 +405,10 @@
         if (alpha >= beta) break;
       }
 
-      var flag = best <= alpha0 ? 3 : (best >= beta ? 2 : 1);
-      ttStore(depth, flag, best, bestMove, ply);
+      if (!extending) {
+        var flag = best <= alpha0 ? 3 : (best >= beta ? 2 : 1);
+        ttStore(depth, flag, best, bestMove, ply);
+      }
       return best;
     }
 
@@ -398,7 +416,7 @@
     var vcfNodes = 0;
     var vcfCap = 6000;
 
-    function fourMoves(color) {
+    function fourMoves(color, limit) {
       var out = [];
       for (var p = 0; p < NN; p++) {
         if (board[p] !== EMPTY || cand[p] === 0) continue;
@@ -407,6 +425,7 @@
         else if (s >= FOUR_SCORE) out.push({ p: p, s: s });
       }
       out.sort(function (u, v) { return v.s - u.s; });
+      if (limit && out.length > limit) out.length = limit;
       return out;
     }
 
@@ -485,6 +504,41 @@
       var vcfMove = vcf(color, 14);
       if (vcfMove >= 0) {
         return { move: vcfMove, score: WIN_SCORE, depth: 0, nodes: vcfNodes, time: now() - t0, reason: 'vcf' };
+      }
+
+      // 3.2 对手 VCF：对手能靠连续冲四杀我时，先找我能否破掉它（这是旧版最大的漏洞）
+      if (VCFDEF && stoneCount >= 6 && now() < deadline) {
+        var oppC = otherColor(color);
+        vcfNodes = 0;
+        if (vcf(oppC, 12) >= 0) {
+          var savedCap = vcfCap;
+          vcfCap = 1200;
+          var tries = genMoves(color, 16);
+          var safe = [];
+          for (var ti = 0; ti < tries.length && now() < deadline; ti++) {
+            var tp = tries[ti].p;
+            make(tp, color);
+            var safeHere = makesFive(tp, color);
+            if (!safeHere) { vcfNodes = 0; safeHere = vcf(oppC, 12) < 0; }
+            unmake();
+            if (safeHere) { safe.push(tp); if (safe.length >= 5) break; }
+          }
+          vcfCap = savedCap;
+          if (safe.length > 0 && safe.length < tries.length) {
+            // 在能破掉对手 VCF 的着法里做浅层搜索，挑最不坏的一手
+            var sb = safe[0], ss = -INF;
+            for (var si = 0; si < safe.length; si++) {
+              make(safe[si], color);
+              var sv = makesFive(safe[si], color) ? WIN_SCORE : -negamax(4, -INF, INF, oppC, 1);
+              unmake();
+              if (aborted) break;
+              if (sv > ss) { ss = sv; sb = safe[si]; }
+            }
+            if (!aborted) {
+              return { move: sb, score: ss, depth: 4, nodes: nodes + vcfNodes, time: now() - t0, reason: 'vcf-def' };
+            }
+          }
+        }
       }
 
       // 3.5 开局多样：前几手在启发分最好的几个点里随机挑一个，避免每局一模一样
