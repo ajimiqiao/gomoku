@@ -14,7 +14,9 @@ self.onmessage = function (ev) {
     eng.reset();
     if (d.moves) for (var i = 0; i < d.moves.length; i++) eng.play(d.moves[i].p, d.moves[i].c);
     var t0 = now();
-    var r = eng.bestMove(d.color, d.time, d.depth, !!d.strong);
+    var r = eng.bestMove(d.color, d.time, d.depth, !!d.strong, function (depth, nodes, ms) {
+      self.postMessage({ type: 'depth', tag: d.tag, depth: depth, nodes: nodes, ms: ms });
+    });
     self.postMessage({
       type: 'move', tag: d.tag, move: r.move, depth: r.depth, nodes: r.nodes,
       reason: r.reason, score: r.score, ms: now() - t0
