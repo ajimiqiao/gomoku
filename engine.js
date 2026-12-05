@@ -482,7 +482,7 @@
       nodes = 0;
       rootBest = -1;
       rootFilter = null;
-      rootBreadth = strong ? 20 : 0;
+      rootBreadth = strong ? 14 : 0;
 
       if (stoneCount === 0) {
         return { move: (7 * N + 7), score: 0, depth: 1, nodes: 0, time: 0, reason: 'opening' };
