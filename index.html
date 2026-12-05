@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>五子棋 · 人机对弈</title>
+<style>
+  :root{
+    --paper:#f4ecdf;
+    --paper-2:#ece0cc;
+    --ink:#2b2118;
+    --ink-2:#6b5844;
+    --line:#c9b295;
+    --accent:#b4552d;
+    --accent-2:#8f3f1f;
+    --wood-1:#e8c189;
+    --wood-2:#d8a765;
+    --wood-3:#c68f4e;
+    --shadow:0 24px 60px -20px rgba(60,38,18,.55);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    margin:0;
+    min-height:100%;
+    display:flex;align-items:center;justify-content:center;
+    padding:28px 20px;
+    color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;
+    background:
+      radial-gradient(1200px 800px at 15% 0%, #fbf6ec 0%, transparent 60%),
+      radial-gradient(900px 700px at 100% 100%, #efe0c8 0%, transparent 55%),
+      var(--paper);
+    overflow-x:hidden;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;opacity:.35;
+    background-image:radial-gradient(rgba(120,92,60,.18) .6px, transparent .7px);
+    background-size:22px 22px;
+    mask-image:radial-gradient(ellipse at center, #000 20%, transparent 75%);
+  }
+  .app{
+    position:relative;
+    display:flex;gap:38px;align-items:flex-start;
+    max-width:1120px;width:100%;
+    justify-content:center;
+  }
+
+  /* ---------------- 左侧棋盘 ---------------- */
+  .board-wrap{
+    position:relative;
+    flex:0 0 auto;
+    padding:14px;
+    border-radius:26px;
+    background:linear-gradient(150deg,#f0dfc4,#dcc4a0 45%,#c9ac83);
+    box-shadow:
+      0 2px 0 rgba(255,255,255,.55) inset,
+      0 -2px 0 rgba(80,50,20,.18) inset,
+      var(--shadow);
+  }
+  .board-wrap::after{
+    content:"";position:absolute;inset:14px;border-radius:18px;pointer-events:none;
+    box-shadow:0 0 0 1px rgba(90,60,30,.35), 0 3px 10px rgba(90,60,30,.25) inset;
+  }
+  canvas#board{
+    display:block;border-radius:18px;
+    cursor:pointer;
+    touch-action:manipulation;
+  }
+  canvas#board.thinking{cursor:progress}
+
+  /* ---------------- 右侧面板 ---------------- */
+  .panel{
+    flex:1 1 320px;max-width:360px;min-width:280px;
+    display:flex;flex-direction:column;gap:18px;
+    padding-top:6px;
+  }
+  .brand h1{
+    margin:0;font-size:34px;letter-spacing:.22em;font-weight:700;
+    font-family:"Songti SC","Noto Serif SC",Georgia,serif;
+    color:var(--ink);
+  }
+  .brand p{
+    margin:6px 0 0;font-size:12.5px;letter-spacing:.18em;color:var(--ink-2);
+  }
+  .brand .rule{
+    margin-top:14px;height:1px;background:linear-gradient(90deg,var(--line),transparent);
+  }
+
+  .status-card{
+    position:relative;overflow:hidden;
+    border-radius:18px;padding:16px 18px;
+    background:linear-gradient(180deg,#fffdf8,#f6ecdb);
+    border:1px solid rgba(180,150,110,.45);
+    box-shadow:0 10px 24px -14px rgba(80,55,25,.5), 0 1px 0 #fff inset;
+  }
+  .status-top{display:flex;align-items:center;gap:10px}
+  .dot{
+    width:10px;height:10px;border-radius:50%;
+    background:var(--accent);box-shadow:0 0 0 4px rgba(180,85,45,.14);
+    transition:.25s;
+  }
+  .dot.wait{background:#c99b3f;box-shadow:0 0 0 4px rgba(201,155,63,.16)}
+  .dot.over{background:#3f7a52;box-shadow:0 0 0 4px rgba(63,122,82,.16)}
+  .status-text{font-size:15px;font-weight:600;letter-spacing:.04em}
+  .status-sub{margin-top:6px;font-size:12px;color:var(--ink-2);min-height:16px;font-variant-numeric:tabular-nums}
+  .bar{
+    margin-top:12px;height:3px;border-radius:3px;overflow:hidden;background:rgba(150,120,80,.18);
+  }
+  .bar i{
+    display:block;height:100%;width:0%;border-radius:3px;
+    background:linear-gradient(90deg,#d98a4f,#b4552d);
+    transition:width .12s linear;
+  }
+
+  .group-title{
+    font-size:11px;letter-spacing:.2em;color:var(--ink-2);
+    margin:0 0 8px 2px;text-transform:uppercase;
+  }
+  .seg{
+    display:flex;padding:4px;gap:4px;border-radius:13px;
+    background:rgba(150,120,80,.13);
+    border:1px solid rgba(150,120,80,.12);
+  }
+  .seg button{
+    flex:1;border:0;background:transparent;color:var(--ink-2);
+    font:inherit;font-size:13px;padding:8px 0;border-radius:9px;cursor:pointer;
+    transition:.18s;letter-spacing:.04em;
+  }
+  .seg button:hover{color:var(--ink)}
+  .seg button.on{
+    background:#fffdf8;color:var(--ink);font-weight:600;
+    box-shadow:0 2px 8px -2px rgba(90,60,30,.35);
+  }
+
+  .actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px}
+  .btn{
+    border:1px solid rgba(150,120,80,.35);
+    background:linear-gradient(180deg,#fffdf8,#f4e9d6);
+    color:var(--ink);font:inherit;font-size:13px;letter-spacing:.04em;
+    padding:11px 0;border-radius:12px;cursor:pointer;
+    box-shadow:0 2px 0 rgba(120,90,50,.12), 0 4px 12px -8px rgba(80,55,25,.5);
+    transition:transform .08s, box-shadow .15s, background .15s;
+  }
+  .btn:hover{background:linear-gradient(180deg,#fff,#f8efdf)}
+  .btn:active{transform:translateY(1px);box-shadow:0 1px 0 rgba(120,90,50,.12)}
+  .btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+  .btn.primary{
+    background:linear-gradient(180deg,#c4653a,#a84c25);
+    color:#fff8f0;border-color:#8f3f1f;
+    box-shadow:0 2px 0 #7d3418, 0 8px 18px -10px rgba(140,60,20,.9);
+  }
+  .btn.primary:hover{background:linear-gradient(180deg,#cc6d41,#b0532a)}
+
+  .meta{
+    font-size:11.5px;color:var(--ink-2);line-height:1.85;
+    border-top:1px dashed rgba(150,120,80,.35);padding-top:12px;
+    font-variant-numeric:tabular-nums;
+  }
+  .meta b{color:var(--ink);font-weight:600}
+  .hint{
+    margin-top:auto;font-size:11px;color:#9a8770;line-height:1.7;
+  }
+
+  /* ---------------- 结束遮罩 ---------------- */
+  .overlay{
+    position:absolute;inset:14px;border-radius:18px;
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+    padding-bottom:7%;
+    background:rgba(32,21,12,.20);
+    opacity:0;pointer-events:none;transition:opacity .35s;z-index:5;
+  }
+  .overlay.show{opacity:1;pointer-events:auto}
+  .over-card{
+    display:flex;flex-direction:column;align-items:center;gap:10px;
+    padding:22px 34px 20px;border-radius:20px;
+    background:rgba(30,19,10,.90);
+    box-shadow:0 24px 60px -20px rgba(0,0,0,.75), 0 0 0 1px rgba(255,235,205,.14) inset;
+    transform:translateY(6px) scale(.97);transition:transform .35s;
+  }
+  .overlay.show .over-card{transform:none}
+  .overlay .big{
+    font-family:"Songti SC","Noto Serif SC",Georgia,serif;
+    font-size:36px;letter-spacing:.18em;color:#fff4e3;text-indent:.18em;
+    text-shadow:0 4px 24px rgba(0,0,0,.45);
+  }
+  .overlay .small{font-size:12.5px;color:#e8d3b6;letter-spacing:.14em;margin-top:-4px}
+  .overlay .btn{padding:11px 26px;flex:none;margin-top:6px}
+
+  .mobile-brand{display:none}
+  @media (max-width:880px){
+    body{align-items:flex-start;padding:12px 12px 20px}
+    .app{flex-direction:column;align-items:center;gap:12px}
+    .panel{max-width:none;width:100%;padding:0 2px;gap:10px}
+    .panel .brand{display:none}
+    .mobile-brand{
+      display:block;width:100%;text-align:center;padding:2px 0 0;
+    }
+    .mobile-brand h1{
+      margin:0;font-size:22px;letter-spacing:.3em;font-weight:700;text-indent:.3em;
+      font-family:"Songti SC","Noto Serif SC",Georgia,serif;color:var(--ink);
+    }
+    .mobile-brand p{
+      margin:3px 0 0;font-size:10.5px;letter-spacing:.2em;color:var(--ink-2);
+    }
+    .status-card{padding:11px 14px;border-radius:14px}
+    .status-text{font-size:14px}
+    .status-sub{margin-top:4px}
+    .bar{margin-top:9px}
+    .group-title{margin:0 0 5px 2px}
+    .seg button{padding:7px 0;font-size:12.5px}
+    .btn{padding:9px 0;font-size:12.5px}
+    .actions{gap:7px}
+    .hint{display:none}
+  }
+
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="mobile-brand">
+      <h1>五子棋</h1>
+      <p>GOMOKU · 人机对弈</p>
+    </div>
+
+    <div class="board-wrap">
+      <canvas id="board"></canvas>
+      <div class="overlay" id="overlay">
+        <div class="over-card">
+          <div class="big" id="overBig">你赢了</div>
+          <div class="small" id="overSmall">五连达成</div>
+          <button class="btn primary" id="againBtn">再来一局</button>
+        </div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="brand">
+        <h1>五子棋</h1>
+        <p>GOMOKU · 人机对弈</p>
+        <div class="rule"></div>
+      </div>
+
+      <div class="status-card">
+        <div class="status-top">
+          <span class="dot" id="dot"></span>
+          <span class="status-text" id="statusText">轮到你落子</span>
+        </div>
+        <div class="status-sub" id="statusSub">你执黑先行</div>
+        <div class="bar"><i id="bar"></i></div>
+      </div>
+
+      <div>
+        <p class="group-title">难度</p>
+        <div class="seg" id="difficulty">
+          <button data-level="easy">轻松</button>
+          <button data-level="normal">普通</button>
+          <button data-level="hard" class="on">困难</button>
+          <button data-level="master">大师</button>
+        </div>
+      </div>
+
+      <div>
+        <p class="group-title">执子</p>
+        <div class="seg" id="side">
+          <button data-side="1" class="on">我执黑（先手）</button>
+          <button data-side="2">我执白（后手）</button>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn" id="undoBtn">悔棋</button>
+        <button class="btn" id="hintBtn">提示</button>
+        <button class="btn primary" id="newBtn">新开一局</button>
+      </div>
+
+      <div class="meta" id="meta">
+        <div>AI 搜索：<b id="mDepth">—</b> 层 · <b id="mNodes">—</b> 节点</div>
+        <div>用时 <b id="mTime">—</b> 秒 · 手数 <b id="mMove">0</b></div>
+      </div>
+
+      <p class="hint">自由规则，无禁手。黑先，先连成五子者胜。</p>
+    </aside>
+  </div>
+
+  <script src="engine.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    if (!window.Gomoku) {
+      document.body.innerHTML = '<p style="padding:40px;font-size:16px">engine.js 加载失败，请确认文件在同一目录。</p>';
+      return;
+    }
+    var N = 15;
+    var BLACK = Gomoku.BLACK, WHITE = Gomoku.WHITE;
+
+    var engine = Gomoku.createEngine();
+
+    var canvas = document.getElementById('board');
+    var ctx = canvas.getContext('2d');
+    var overlay = document.getElementById('overlay');
+    var overBig = document.getElementById('overBig');
+    var overSmall = document.getElementById('overSmall');
+
+    var levels = {
+      easy:   { time: 220,  depth: 6,  label: '轻松' },
+      normal: { time: 650,  depth: 10, label: '普通' },
+      hard:   { time: 1600, depth: 14, label: '困难' },
+      master: { time: 3200, depth: 18, label: '大师' }
+    };
+
+    var state = {
+      humanColor: BLACK,
+      aiColor: WHITE,
+      turn: BLACK,
+      thinking: false,
+      over: false,
+      lastMove: -1,
+      hover: -1,
+      hint: -1,
+      winCells: null,
+      level: 'hard',
+      anim: null,
+      stats: { depth: '-', nodes: '-', time: '-' }
+    };
+
+    /* ---------------- 画布尺寸 ---------------- */
+    var geo = { size: 600, margin: 44, step: 36.8, dpr: 1 };
+
+    function layout() {
+      var availW = Math.min(window.innerWidth - 90, 660);
+      var availH = window.innerHeight - 130;
+      var size = Math.max(300, Math.min(availW, Math.max(320, availH)));
+      if (window.innerWidth <= 880) {
+        // 手机竖屏：宽度优先，同时给下面的状态 / 按钮留出空间
+        size = Math.min(window.innerWidth - 48, window.innerHeight * 0.52, 520);
+        size = Math.max(size, 260);
+      }
+      size = Math.round(size);
+      geo.size = size;
+      geo.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      canvas.style.width = size + 'px';
+      canvas.style.height = size + 'px';
+      canvas.width = Math.round(size * geo.dpr);
+      canvas.height = Math.round(size * geo.dpr);
+      geo.margin = size * 0.073;
+      geo.step = (size - geo.margin * 2) / (N - 1);
+      draw();
+    }
+
+    function cx(col) { return geo.margin + col * geo.step; }
+
+    /* ---------------- 绘制 ---------------- */
+    // 木纹底板：按当前尺寸整张生成并缓存（不用 pattern 平铺，避免 512px 接缝）
+    var texCache = { key: '', cv: null };
+    function buildWood(S, dpr) {
+      var c = document.createElement('canvas');
+      c.width = Math.round(S * dpr);
+      c.height = Math.round(S * dpr);
+      var g = c.getContext('2d');
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var lg = g.createLinearGradient(0, 0, S, S);
+      lg.addColorStop(0, '#ecc78f');
+      lg.addColorStop(0.42, '#e0b273');
+      lg.addColorStop(0.72, '#d7a462');
+      lg.addColorStop(1, '#c98f4d');
+      g.fillStyle = lg;
+      g.fillRect(0, 0, S, S);
+      // 木纹（横向长纹理）
+      var count = Math.max(60, Math.round(S * 0.42));
+      var amp = S * 0.008;
+      for (var i = 0; i < count; i++) {
+        var y = Math.random() * S;
+        var a = amp * (0.25 + Math.random() * 1.0);
+        g.beginPath();
+        g.strokeStyle = 'rgba(140,92,40,' + (0.02 + Math.random() * 0.05).toFixed(3) + ')';
+        g.lineWidth = 0.4 + Math.random() * 1.4;
+        for (var x = 0; x <= S; x += S / 64) {
+          var yy = y + Math.sin(x * (0.012 * 512 / S) + i) * a;
+          if (x === 0) g.moveTo(x, yy); else g.lineTo(x, yy);
+        }
+        g.stroke();
+      }
+      // 柔和高光
+      var rg = g.createRadialGradient(S * 0.32, S * 0.24, 10, S * 0.32, S * 0.24, S * 0.9);
+      rg.addColorStop(0, 'rgba(255,246,224,.55)');
+      rg.addColorStop(1, 'rgba(255,246,224,0)');
+      g.fillStyle = rg;
+      g.fillRect(0, 0, S, S);
+      return c;
+    }
+
+    function drawStone(x, y, color, alpha, scale) {
+      scale = scale || 1;
+      var r = geo.step * 0.45 * scale;
+      ctx.save();
+      ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+      // 阴影
+      ctx.beginPath();
+      ctx.arc(x + r * 0.08, y + r * 0.16, r * 1.02, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(70,45,20,.28)';
+      ctx.filter = 'blur(' + Math.max(1, r * 0.12) + 'px)';
+      ctx.fill();
+      ctx.filter = 'none';
+
+      var g = ctx.createRadialGradient(x - r * 0.36, y - r * 0.42, r * 0.08, x, y, r * 1.15);
+      if (color === BLACK) {
+        g.addColorStop(0, '#6e6e78');
+        g.addColorStop(0.35, '#2e2e34');
+        g.addColorStop(0.8, '#111114');
+        g.addColorStop(1, '#0a0a0c');
+      } else {
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.45, '#f7f2e8');
+        g.addColorStop(0.85, '#ded3c0');
+        g.addColorStop(1, '#c9bda8');
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = color === BLACK ? 'rgba(0,0,0,.5)' : 'rgba(140,120,90,.55)';
+      ctx.lineWidth = Math.max(0.6, r * 0.045);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function draw() {
+      var S = geo.size;
+      var key = S + '/' + geo.dpr;
+      if (texCache.key !== key) {
+        texCache.cv = buildWood(S, geo.dpr);
+        texCache.key = key;
+      }
+      ctx.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
+      ctx.clearRect(0, 0, S, S);
+
+      // 底板
+      ctx.save();
+      ctx.beginPath();
+      var rr = 18;
+      ctx.roundRect ? ctx.roundRect(0, 0, S, S, rr) : ctx.rect(0, 0, S, S);
+      ctx.clip();
+      ctx.drawImage(texCache.cv, 0, 0, S, S);
+      // 内阴影 / 暗角
+      var vg = ctx.createRadialGradient(S * 0.5, S * 0.45, S * 0.25, S * 0.5, S * 0.5, S * 0.78);
+      vg.addColorStop(0, 'rgba(120,75,25,0)');
+      vg.addColorStop(1, 'rgba(105,65,22,.30)');
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, S, S);
+      ctx.restore();
+
+      // 坐标
+      ctx.save();
+      ctx.fillStyle = 'rgba(90,60,28,.52)';
+      ctx.font = '500 ' + Math.max(9, S * 0.019) + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      var letters = 'ABCDEFGHIJKLMNO';
+      for (var i = 0; i < N; i++) {
+        ctx.fillText(letters[i], cx(i), geo.margin * 0.48);
+        ctx.fillText(letters[i], cx(i), S - geo.margin * 0.48);
+        ctx.fillText(String(N - i), geo.margin * 0.46, cx(i));
+        ctx.fillText(String(N - i), S - geo.margin * 0.46, cx(i));
+      }
+      ctx.restore();
+
+      // 网格
+      ctx.save();
+      ctx.strokeStyle = 'rgba(72,45,18,.62)';
+      ctx.lineWidth = Math.max(0.7, S * 0.0016);
+      ctx.beginPath();
+      for (var j = 0; j < N; j++) {
+        ctx.moveTo(cx(0), cx(j)); ctx.lineTo(cx(N - 1), cx(j));
+        ctx.moveTo(cx(j), cx(0)); ctx.lineTo(cx(j), cx(N - 1));
+      }
+      ctx.stroke();
+      // 外框
+      ctx.strokeStyle = 'rgba(60,36,12,.85)';
+      ctx.lineWidth = Math.max(1.4, S * 0.0032);
+      ctx.strokeRect(cx(0), cx(0), cx(N - 1) - cx(0), cx(N - 1) - cx(0));
+      ctx.restore();
+
+      // 星位
+      ctx.save();
+      ctx.fillStyle = 'rgba(60,36,12,.8)';
+      var stars = [[3, 3], [11, 3], [3, 11], [11, 11], [7, 7]];
+      for (var s = 0; s < stars.length; s++) {
+        ctx.beginPath();
+        ctx.arc(cx(stars[s][0]), cx(stars[s][1]), Math.max(2.2, geo.step * 0.075), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // 悬停预览
+      if (state.hover >= 0 && !state.over && !state.thinking && state.turn === state.humanColor) {
+        if (engine.board[state.hover] === 0) {
+          drawStone(cx(state.hover % N), cx((state.hover / N) | 0), state.humanColor, 0.34, 0.96);
+        }
+      }
+
+      // 棋子
+      for (var p = 0; p < 225; p++) {
+        var c = engine.board[p];
+        if (c === 0) continue;
+        var scale = 1;
+        if (state.anim && state.anim.p === p) {
+          var t = Math.min(1, (performance.now() - state.anim.t0) / 130);
+          scale = 0.55 + 0.45 * (1 - Math.pow(1 - t, 3));
+        }
+        drawStone(cx(p % N), cx((p / N) | 0), c, 1, scale);
+      }
+
+      // 最后一手标记
+      if (state.lastMove >= 0 && engine.board[state.lastMove] !== 0) {
+        var lx = cx(state.lastMove % N), ly = cx((state.lastMove / N) | 0);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(lx, ly, geo.step * 0.1, 0, Math.PI * 2);
+        ctx.fillStyle = '#d8492f';
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 提示点
+      if (state.hint >= 0) {
+        var hx = cx(state.hint % N), hy = cx((state.hint / N) | 0);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(47,110,160,.9)';
+        ctx.lineWidth = Math.max(2, geo.step * 0.06);
+        ctx.beginPath();
+        ctx.arc(hx, hy, geo.step * 0.34, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 胜利连线
+      if (state.winCells) {
+        var a = state.winCells[0], b = state.winCells[state.winCells.length - 1];
+        ctx.save();
+        ctx.strokeStyle = 'rgba(216,73,47,.92)';
+        ctx.lineWidth = Math.max(3, geo.step * 0.1);
+        ctx.lineCap = 'round';
+        ctx.shadowColor = 'rgba(216,73,47,.6)';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.moveTo(cx(a % N), cx((a / N) | 0));
+        ctx.lineTo(cx(b % N), cx((b / N) | 0));
+        ctx.stroke();
+        ctx.restore();
+        for (var w = 0; w < state.winCells.length; w++) {
+          var p2 = state.winCells[w];
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx(p2 % N), cx((p2 / N) | 0), geo.step * 0.46, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(216,73,47,.85)';
+          ctx.lineWidth = Math.max(1.6, geo.step * 0.05);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    /* ---------------- 动画循环（仅落下动画期间） ---------------- */
+    var rafId = 0;
+    function animate() {
+      if (!state.anim) return;
+      var t = (performance.now() - state.anim.t0) / 130;
+      draw();
+      if (t < 1) rafId = requestAnimationFrame(animate);
+      else state.anim = null;
+    }
+    function startAnim(p) {
+      state.anim = { p: p, t0: performance.now() };
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(animate);
+    }
+
+    /* ---------------- 音效 ---------------- */
+    var ac = null;
+    function click() {
+      try {
+        if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+        var t0 = ac.currentTime;
+        var o = ac.createOscillator();
+        var g = ac.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(880, t0);
+        o.frequency.exponentialRampToValueAtTime(220, t0 + 0.05);
+        g.gain.setValueAtTime(0.09, t0);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.09);
+        o.connect(g); g.connect(ac.destination);
+        o.start(t0); o.stop(t0 + 0.1);
+      } catch (e) { /* ignore */ }
+    }
+
+    /* ---------------- 游戏流程 ---------------- */
+    function cellFromEvent(ev) {
+      var rect = canvas.getBoundingClientRect();
+      var x = (ev.clientX - rect.left) * (geo.size / rect.width);
+      var y = (ev.clientY - rect.top) * (geo.size / rect.height);
+      var col = Math.round((x - geo.margin) / geo.step);
+      var row = Math.round((y - geo.margin) / geo.step);
+      if (col < 0 || col >= N || row < 0 || row >= N) return -1;
+      var dx = x - cx(col), dy = y - cx(row);
+      if (dx * dx + dy * dy > Math.pow(geo.step * 0.62, 2)) return -1;
+      return row * N + col;
+    }
+
+    function fiveCells(p, color) {
+      var x = p % N, y = (p / N) | 0;
+      var dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];
+      for (var d = 0; d < 4; d++) {
+        var dx = dirs[d][0], dy = dirs[d][1];
+        var cells = [p];
+        for (var s = 1; s < 5; s++) {
+          var nx = x + dx * s, ny = y + dy * s;
+          if (nx < 0 || nx >= N || ny < 0 || ny >= N || engine.board[ny * N + nx] !== color) break;
+          cells.push(ny * N + nx);
+        }
+        for (var s2 = 1; s2 < 5; s2++) {
+          var mx = x - dx * s2, my = y - dy * s2;
+          if (mx < 0 || mx >= N || my < 0 || my >= N || engine.board[my * N + mx] !== color) break;
+          cells.unshift(my * N + mx);
+        }
+        if (cells.length >= 5) return cells;
+      }
+      return null;
+    }
+
+    function setStatus(text, sub, mode) {
+      document.getElementById('statusText').textContent = text;
+      document.getElementById('statusSub').textContent = sub || '';
+      var dot = document.getElementById('dot');
+      dot.className = 'dot' + (mode ? ' ' + mode : '');
+    }
+
+    function updateMeta() {
+      document.getElementById('mDepth').textContent = state.stats.depth;
+      document.getElementById('mNodes').textContent = state.stats.nodes;
+      document.getElementById('mTime').textContent = state.stats.time;
+      document.getElementById('mMove').textContent = engine.moves.length;
+    }
+
+    function applyMove(p, color) {
+      engine.play(p, color);
+      state.lastMove = p;
+      state.hint = -1;
+      click();
+      startAnim(p);
+
+      var cells = fiveCells(p, color);
+      if (cells) {
+        state.winCells = cells;
+        state.over = true;
+        state.thinking = false;
+        draw();
+        var humanWon = color === state.humanColor;
+        overBig.textContent = humanWon ? '你赢了' : 'AI 获胜';
+        overSmall.textContent = humanWon ? '漂亮的五连' : '再试一局？';
+        overlay.classList.add('show');
+        setStatus(humanWon ? '你赢了' : 'AI 获胜', '五连达成', 'over');
+        updateMeta();
+        return true;
+      }
+      if (engine.moves.length >= 225) {
+        state.over = true;
+        draw();
+        overBig.textContent = '和棋';
+        overSmall.textContent = '棋盘已满';
+        overlay.classList.add('show');
+        setStatus('和棋', '棋盘已满', 'over');
+        return true;
+      }
+      return false;
+    }
+
+    function scheduleAI() {
+      if (state.over) return;
+      state.thinking = true;
+      canvas.classList.add('thinking');
+      setStatus('AI 正在思考', levels[state.level].label + ' · 深度搜索中', 'wait');
+      document.getElementById('bar').style.width = '8%';
+      var cfg = levels[state.level];
+      var started = performance.now();
+
+      // 让“思考中”先绘制出来，再进入阻塞搜索
+      requestAnimationFrame(function () {
+        setTimeout(function () {
+          var t0 = performance.now();
+          var r;
+          try {
+            r = engine.bestMove(state.aiColor, cfg.time, cfg.depth);
+          } catch (err) {
+            console.error(err);
+            state.thinking = false;
+            return;
+          }
+          var dt = performance.now() - t0;
+          state.stats.depth = r.depth > 0 ? r.depth : '—';
+          state.stats.nodes = r.nodes > 10000 ? (r.nodes / 10000).toFixed(1) + ' 万' : String(r.nodes);
+          state.stats.time = (dt / 1000).toFixed(2);
+
+          state.thinking = false;
+          canvas.classList.remove('thinking');
+          document.getElementById('bar').style.width = '0%';
+          if (r.move >= 0 && engine.board[r.move] === 0) {
+            var finished = applyMove(r.move, state.aiColor);
+            if (!finished) {
+              state.turn = state.humanColor;
+              setStatus('轮到你落子', notesForHuman());
+            }
+          } else {
+            state.turn = state.humanColor;
+            setStatus('轮到你落子', notesForHuman());
+          }
+          updateMeta();
+          draw();
+        }, 30);
+      });
+    }
+
+    function notesForHuman() {
+      return '你执' + (state.humanColor === BLACK ? '黑' : '白') + ' · 第 ' + (engine.moves.length + 1) + ' 手';
+    }
+
+    function humanMove(p) {
+      if (state.over || state.thinking) return;
+      if (state.turn !== state.humanColor) return;
+      if (engine.board[p] !== 0) return;
+      var finished = applyMove(p, state.humanColor);
+      if (finished) { updateMeta(); return; }
+      state.turn = state.aiColor;
+      updateMeta();
+      scheduleAI();
+    }
+
+    function newGame() {
+      engine.reset();
+      state.over = false;
+      state.thinking = false;
+      state.lastMove = -1;
+      state.hover = -1;
+      state.hint = -1;
+      state.winCells = null;
+      state.anim = null;
+      state.stats = { depth: '—', nodes: '—', time: '—' };
+      overlay.classList.remove('show');
+      canvas.classList.remove('thinking');
+      state.turn = BLACK;
+      document.getElementById('bar').style.width = '0%';
+      updateMeta();
+      draw();
+      if (state.aiColor === BLACK) {
+        setStatus('AI 先手', levels[state.level].label, 'wait');
+        scheduleAI();
+      } else {
+        setStatus('轮到你落子', notesForHuman());
+      }
+    }
+
+    function undo() {
+      if (state.thinking || engine.moves.length === 0) return;
+      // 退回到玩家该落子的状态
+      var target = state.humanColor;
+      var guard = 0;
+      while (engine.moves.length > 0 && guard++ < 4) {
+        var m = engine.undoLast();
+        if (!m) break;
+        state.over = false;
+        overlay.classList.remove('show');
+        state.winCells = null;
+        state.lastMove = engine.moves.length ? engine.moves[engine.moves.length - 1].p : -1;
+        if (m.color === target) break;
+      }
+      state.hint = -1;
+      state.turn = engine.moves.length % 2 === 0 ? BLACK : WHITE;
+      updateMeta();
+      draw();
+      if (state.turn === state.aiColor) {
+        setStatus('AI 正在思考', '继续对局', 'wait');
+        scheduleAI();
+      } else {
+        setStatus('轮到你落子', '已悔棋');
+      }
+    }
+
+    function hint() {
+      if (state.over || state.thinking || state.turn !== state.humanColor) return;
+      state.hint = -1;
+      draw();
+      var btn = document.getElementById('hintBtn');
+      btn.disabled = true;
+      btn.textContent = '思考…';
+      setTimeout(function () {
+        var r = engine.bestMove(state.humanColor, 600, 10);
+        state.hint = r.move;
+        btn.disabled = false;
+        btn.textContent = '提示';
+        setStatus('提示', '推荐落点已用蓝圈标出');
+        draw();
+      }, 30);
+    }
+
+    /* ---------------- 事件 ---------------- */
+    canvas.addEventListener('click', function (ev) {
+      var p = cellFromEvent(ev);
+      if (p >= 0) humanMove(p);
+    });
+
+    canvas.addEventListener('pointermove', function (ev) {
+      if (ev.pointerType === 'touch') return;
+      var p = cellFromEvent(ev);
+      if (p !== state.hover) {
+        state.hover = p;
+        if (!state.anim) draw();
+      }
+    });
+    canvas.addEventListener('pointerleave', function () {
+      if (state.hover !== -1) { state.hover = -1; if (!state.anim) draw(); }
+    });
+
+    document.getElementById('difficulty').addEventListener('click', function (ev) {
+      var b = ev.target.closest('button');
+      if (!b) return;
+      state.level = b.dataset.level;
+      [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
+      if (!state.over) setStatus('难度已切换', levels[state.level].label + ' · 每手最多 ' + (levels[state.level].time / 1000) + ' 秒');
+    });
+
+    document.getElementById('side').addEventListener('click', function (ev) {
+      var b = ev.target.closest('button');
+      if (!b) return;
+      if (state.thinking) return;
+      [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
+      state.humanColor = parseInt(b.dataset.side, 10);
+      state.aiColor = Gomoku.otherColor(state.humanColor);
+      newGame();
+    });
+
+    document.getElementById('newBtn').addEventListener('click', newGame);
+    document.getElementById('againBtn').addEventListener('click', newGame);
+    document.getElementById('undoBtn').addEventListener('click', undo);
+    document.getElementById('hintBtn').addEventListener('click', hint);
+
+    window.addEventListener('resize', layout);
+
+    layout();
+    updateMeta();
+    setStatus('轮到你落子', notesForHuman());
+
+    // 调试/自动化钩子（不影响正常对局）
+    window.__game = { engine: engine, state: state, geo: geo, humanMove: humanMove, newGame: newGame };
+  })();
+  </script>
+</body>
+</html>
