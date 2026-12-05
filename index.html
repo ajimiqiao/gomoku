@@ -74,7 +74,7 @@
     cursor:pointer;
     touch-action:manipulation;
   }
-  canvas#board.thinking{cursor:progress}
+  canvas#board.thinking{cursor:crosshair}
 
   /* ---------------- 右侧面板 ---------------- */
   .panel{
@@ -118,6 +118,26 @@
     display:block;height:100%;width:0%;border-radius:3px;
     background:linear-gradient(90deg,#d98a4f,#b4552d);
     transition:width .12s linear;
+  }
+  /* AI 思考中：呼吸的圆点 + 走动的进度条，让人一眼看出是它在算而不是页面卡死 */
+  .status-card.busy{
+    background:linear-gradient(180deg,rgba(255,253,248,.92),rgba(248,240,225,.86));
+    box-shadow:0 10px 26px -18px rgba(90,60,30,.55), 0 0 0 1px rgba(201,155,63,.35);
+  }
+  .status-card.busy .dot{
+    background:#c99b3f;animation:breathe 1.15s ease-in-out infinite;
+  }
+  .status-card.busy .bar i{
+    background:linear-gradient(90deg,#d98a4f 0%,#b4552d 55%,#e8b06a 100%);
+    background-size:200% 100%;animation:flow 1.1s linear infinite;
+  }
+  @keyframes breathe{
+    0%,100%{box-shadow:0 0 0 4px rgba(201,155,63,.18);transform:scale(1)}
+    50%{box-shadow:0 0 0 8px rgba(201,155,63,.05);transform:scale(1.28)}
+  }
+  @keyframes flow{
+    0%{background-position:0% 0}
+    100%{background-position:-200% 0}
   }
 
   .group-title{
@@ -503,7 +523,7 @@
       ctx.restore();
 
       // 悬停预览
-      if (state.hover >= 0 && !state.over && !state.thinking && state.turn === state.humanColor) {
+      if (state.hover >= 0 && !state.over && (state.thinking || state.turn === state.humanColor)) {
         if (engine.board[state.hover] === 0) {
           drawStone(cx(state.hover % N), cx((state.hover / N) | 0), state.humanColor, 0.34, 0.96);
         }
@@ -638,9 +658,12 @@
       return null;
     }
 
+    var statusCard = document.querySelector('.status-card');
+    var statusSub = document.getElementById('statusSub');
+
     function setStatus(text, sub, mode) {
       document.getElementById('statusText').textContent = text;
-      document.getElementById('statusSub').textContent = sub || '';
+      statusSub.textContent = sub || '';
       var dot = document.getElementById('dot');
       dot.className = 'dot' + (mode ? ' ' + mode : '');
     }
@@ -700,50 +723,124 @@
       return false;
     }
 
+    /* ---------------- AI 调度 ---------------- */
+    var worker = null, workerBroken = false, thinkTag = 0, thinkTimer = null, busySince = 0, thinkWatch = null;
+
+    function makeWorker() {
+      if (worker || workerBroken) return worker;
+      try {
+        worker = new Worker('worker.js');
+        worker.onmessage = function (ev) {
+          var d = ev.data;
+          if (!d || d.tag !== thinkTag) return;     // 过期的结果（已悔棋/重开）直接丢
+          if (d.type === 'error') { workerBroken = true; fallbackThink(d.tag); return; }
+          finishThink(d);
+        };
+        worker.onerror = function () {
+          // Worker 脚本没加载起来（典型是 file:// 直接双击打开）
+          workerBroken = true; killWorker();
+          if (state.thinking) fallbackThink(thinkTag);
+        };
+      } catch (e) {
+        workerBroken = true;                        // file:// 下可能建不出 Worker，退回主线程
+        worker = null;
+      }
+      return worker;
+    }
+
+    // 主线程兜底：没有 Worker 时同步算（会卡住页面，行为跟以前一样）
+    function fallbackThink(tag) {
+      var cfg = levels[state.level];
+      var t0 = performance.now();
+      var r;
+      try {
+        r = engine.bestMove(state.aiColor, cfg.time, cfg.depth, cfg.strong);
+      } catch (err) {
+        console.error(err);
+        stopThinking();
+        return;
+      }
+      if (tag !== thinkTag) return;
+      finishThink({ move: r.move, depth: r.depth, nodes: r.nodes, reason: r.reason, score: r.score, ms: performance.now() - t0 });
+    }
+
+    function stopThinking() {
+      thinkTag++;
+      state.thinking = false;
+      canvas.classList.remove('thinking');
+      statusCard.classList.remove('busy');
+      document.getElementById('bar').style.width = '0%';
+      if (thinkTimer) { cancelAnimationFrame(thinkTimer); thinkTimer = null; }
+      if (thinkWatch) { clearTimeout(thinkWatch); thinkWatch = null; }
+    }
+
+    // 掐掉后台正在跑的那一步：只能终止线程重开，否则新任务会排在旧任务后面
+    function killWorker() {
+      if (worker) { try { worker.terminate(); } catch (e) { /* ignore */ } worker = null; }
+    }
+
+    function tickThinking() {
+      if (!state.thinking) { thinkTimer = null; return; }
+      var cfg = levels[state.level];
+      var el = (performance.now() - busySince) / 1000;
+      var pct = Math.min(0.95, el / (cfg.time / 1000));
+      document.getElementById('bar').style.width = (6 + pct * 90).toFixed(1) + '%';
+      statusSub.textContent = '已算 ' + el.toFixed(1) + ' 秒 · 最多 ' + (cfg.time / 1000) + ' 秒';
+      thinkTimer = requestAnimationFrame(tickThinking);
+    }
+
     function scheduleAI() {
       if (state.over) return;
       state.thinking = true;
       canvas.classList.add('thinking');
+      statusCard.classList.add('busy');
       setStatus('AI 正在思考', levels[state.level].label + ' · 深度搜索中', 'wait');
-      document.getElementById('bar').style.width = '8%';
+      document.getElementById('bar').style.width = '6%';
       var cfg = levels[state.level];
-      var started = performance.now();
+      busySince = performance.now();
+      thinkTag++;
+      var tag = thinkTag;
+      var moves = engine.moves.map(function (m) { return { p: m.p, c: m.c }; });   // 克隆一份给 Worker
 
-      // 让“思考中”先绘制出来，再进入阻塞搜索
-      requestAnimationFrame(function () {
-        setTimeout(function () {
-          var t0 = performance.now();
-          var r;
-          try {
-            r = engine.bestMove(state.aiColor, cfg.time, cfg.depth, cfg.strong);
-          } catch (err) {
-            console.error(err);
-            state.thinking = false;
-            return;
-          }
-          var dt = performance.now() - t0;
-          state.stats.depth = r.depth > 0 ? r.depth : '—';
-          state.stats.nodes = r.nodes > 10000 ? (r.nodes / 10000).toFixed(1) + ' 万' : String(r.nodes);
-          state.stats.time = (dt / 1000).toFixed(2);
-          state.stats.reason = r.reason;
+      if (thinkTimer) cancelAnimationFrame(thinkTimer);
+      thinkTimer = requestAnimationFrame(tickThinking);
 
-          state.thinking = false;
-          canvas.classList.remove('thinking');
-          document.getElementById('bar').style.width = '0%';
-          if (r.move >= 0 && engine.board[r.move] === 0) {
-            var finished = applyMove(r.move, state.aiColor);
-            if (!finished) {
-              state.turn = state.humanColor;
-              setStatus('轮到你落子', notesForHuman());
-            }
-          } else {
-            state.turn = state.humanColor;
-            setStatus('轮到你落子', notesForHuman());
+      var w = makeWorker();
+      if (w) {
+        w.postMessage({ type: 'think', moves: moves, color: state.aiColor, time: cfg.time, depth: cfg.depth, strong: !!cfg.strong, tag: tag });
+        // 看门狗：万一 Worker 一声不响（脚本 404 / 被拦），超时后改用主线程算
+        thinkWatch = setTimeout(function () {
+          if (state.thinking && tag === thinkTag) {
+            workerBroken = true; killWorker(); fallbackThink(tag);
           }
-          updateMeta();
-          draw();
-        }, 30);
-      });
+        }, cfg.time + 3000);
+      } else {
+        // 没有 Worker：先让“思考中”画一帧，再同步搜索
+        requestAnimationFrame(function () { setTimeout(function () { fallbackThink(tag); }, 30); });
+      }
+    }
+
+    function finishThink(r) {
+      var cfg = levels[state.level];
+      stopThinking();
+      if (r.ms != null) {
+        state.stats.depth = r.depth > 0 ? r.depth : '—';
+        state.stats.nodes = r.nodes > 10000 ? (r.nodes / 10000).toFixed(1) + ' 万' : String(r.nodes);
+        state.stats.time = (r.ms / 1000).toFixed(2);
+        state.stats.reason = r.reason;
+      }
+      if (r.move >= 0 && engine.board[r.move] === 0) {
+        var finished = applyMove(r.move, state.aiColor);
+        if (!finished) {
+          state.turn = state.humanColor;
+          setStatus('轮到你落子', notesForHuman());
+        }
+      } else {
+        state.turn = state.humanColor;
+        setStatus('轮到你落子', notesForHuman());
+      }
+      updateMeta();
+      draw();
     }
 
     function notesForHuman() {
@@ -762,6 +859,8 @@
     }
 
     function newGame() {
+      if (state.thinking) stopThinking();
+      killWorker();
       engine.reset();
       state.over = false;
       state.thinking = false;
@@ -786,7 +885,9 @@
     }
 
     function undo() {
-      if (state.thinking || engine.moves.length === 0) return;
+      if (engine.moves.length === 0) return;
+      if (state.thinking) stopThinking();   // 正在算也算得动：先掐掉，再退一手
+      killWorker();
       // 退回到玩家该落子的状态
       var target = state.humanColor;
       var guard = 0;
