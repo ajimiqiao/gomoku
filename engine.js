@@ -124,8 +124,7 @@
    * ================================================================== */
   function createEngine(opts) {
     opts = opts || {};
-    var QEXT = opts.qext === undefined ? 0 : opts.qext;        // 末端冲四延伸层数（0 = 关）
-    var VCFDEF = opts.vcfdef === undefined ? true : opts.vcfdef; // 对手 VCF 防守
+    var QEXT = opts.qext === undefined ? 0 : opts.qext;        // 末端冲四延伸层数（0 = 关；A/B 实测开 4 层更弱，已关）
 
     var board = new Int8Array(NN);
     var cand = new Uint8Array(NN);          // number of stones within distance 2
@@ -342,6 +341,8 @@
     var deadline = 0;
     var aborted = false;
     var rootBest = -1;
+    var rootFilter = null;      // 无敌模式的根着法白名单
+    var rootBreadth = 0;        // 根节点候选宽度（0 = 用默认 12）
 
     function negamax(depth, alpha, beta, color, ply, ext) {
       ext = ext || 0;
@@ -358,7 +359,12 @@
         var probe = ttProbe(depth, alpha, beta, ply);
         if (probe !== null) return probe;
         ttMv = (ttKey[hash1 & TT_MASK] === hash2) ? ttMove[hash1 & TT_MASK] : -1;
-        list = genMoves(color, depth >= 4 ? 12 : 9);
+        list = genMoves(color, (ply === 0 && rootBreadth) ? rootBreadth : (depth >= 4 ? 12 : 9));
+        if (ply === 0 && rootFilter) {
+          var keep = [];
+          for (var q = 0; q < list.length; q++) if (rootFilter.indexOf(list[q].p) >= 0) keep.push(list[q]);
+          list = keep;
+        }
       } else {
         // 末端「冲四延伸」：只沿强制着法（成五/冲四）再往下算，避免被连续冲四做死
         if (ext >= QEXT) return evalFor;
@@ -466,14 +472,17 @@
     }
 
     /* ---------------- public: best move ---------------- */
-    function bestMove(color, timeMs, maxDepth) {
+    function bestMove(color, timeMs, maxDepth, strong) {
       timeMs = timeMs || 1000;
       maxDepth = maxDepth || 16;
+      strong = !!strong;
       var t0 = now();
       deadline = t0 + timeMs;
       aborted = false;
       nodes = 0;
       rootBest = -1;
+      rootFilter = null;
+      rootBreadth = strong ? 20 : 0;
 
       if (stoneCount === 0) {
         return { move: (7 * N + 7), score: 0, depth: 1, nodes: 0, time: 0, reason: 'opening' };
@@ -499,46 +508,40 @@
         return { move: bestB, score: -WIN_SCORE, depth: 1, nodes: 0, time: now() - t0, reason: 'block' };
       }
 
-      // 3. VCF
+      // 3. VCF（无敌模式算得更深）
       vcfNodes = 0;
-      var vcfMove = vcf(color, 14);
+      if (strong) vcfCap = 20000;
+      var vcfMove = vcf(color, strong ? 18 : 14);
+      if (strong) vcfCap = 6000;
       if (vcfMove >= 0) {
         return { move: vcfMove, score: WIN_SCORE, depth: 0, nodes: vcfNodes, time: now() - t0, reason: 'vcf' };
       }
 
-      // 3.2 对手 VCF：对手能靠连续冲四杀我时，先找我能否破掉它（这是旧版最大的漏洞）
-      if (VCFDEF && stoneCount >= 6 && now() < deadline) {
-        var oppC = otherColor(color);
-        vcfNodes = 0;
-        if (vcf(oppC, 12) >= 0) {
-          var savedCap = vcfCap;
-          vcfCap = 1200;
-          var tries = genMoves(color, 16);
-          var safe = [];
-          for (var ti = 0; ti < tries.length && now() < deadline; ti++) {
-            var tp = tries[ti].p;
-            make(tp, color);
-            var safeHere = makesFive(tp, color);
-            if (!safeHere) { vcfNodes = 0; safeHere = vcf(oppC, 12) < 0; }
-            unmake();
-            if (safeHere) { safe.push(tp); if (safe.length >= 5) break; }
+      // 3.1 防守筛选：把「走完让对手双五 / 对手还能连环冲四杀」的着法从根节点剔掉。
+      //     比旧的「发现危险就直接返回浅层着法」高明：这里只缩小根节点范围，后面照样跑完整搜索。
+      if (stoneCount >= 10 && now() < deadline) {
+        var oppS = otherColor(color);
+        var wide = genMoves(color, timeMs >= 2500 ? 24 : (timeMs >= 800 ? 18 : 14));
+        var safeList = [];
+        var savedCapS = vcfCap;
+        vcfCap = timeMs >= 2500 ? 1500 : (timeMs >= 800 ? 800 : 300);
+        for (var wi = 0; wi < wide.length && now() < deadline; wi++) {
+          var wp = wide[wi].p;
+          make(wp, color);
+          var safeMove;
+          if (makesFive(wp, color)) {
+            safeMove = true;
+          } else if (winningCells(oppS, []).length >= 2) {
+            safeMove = false;                       // 让对手两个成五点 = 两步后必输
+          } else {
+            vcfNodes = 0;
+            safeMove = vcf(oppS, 14) < 0;           // 对手还能连环冲四杀 = 不要
           }
-          vcfCap = savedCap;
-          if (safe.length > 0 && safe.length < tries.length) {
-            // 在能破掉对手 VCF 的着法里做浅层搜索，挑最不坏的一手
-            var sb = safe[0], ss = -INF;
-            for (var si = 0; si < safe.length; si++) {
-              make(safe[si], color);
-              var sv = makesFive(safe[si], color) ? WIN_SCORE : -negamax(4, -INF, INF, oppC, 1);
-              unmake();
-              if (aborted) break;
-              if (sv > ss) { ss = sv; sb = safe[si]; }
-            }
-            if (!aborted) {
-              return { move: sb, score: ss, depth: 4, nodes: nodes + vcfNodes, time: now() - t0, reason: 'vcf-def' };
-            }
-          }
+          unmake();
+          if (safeMove) safeList.push(wp);
         }
+        vcfCap = savedCapS;
+        if (safeList.length > 0 && safeList.length < wide.length) rootFilter = safeList;
       }
 
       // 3.5 开局多样：前几手在启发分最好的几个点里随机挑一个，避免每局一模一样
@@ -627,6 +630,13 @@
       pointScore: pointScore,
       winningCells: function (c) { return winningCells(c, []); },
       makesFive: makesFive,
+      otherColor: otherColor,
+      // exposed for tests / tuning
+      _vcf: function (color, depth, cap) {
+        if (cap) vcfCap = cap;
+        vcfNodes = 0;
+        return vcf(color, depth || 14);
+      },
       get stoneCount() { return stoneCount; }
     };
   }
