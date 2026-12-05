@@ -508,10 +508,11 @@
         return { move: bestB, score: -WIN_SCORE, depth: 1, nodes: 0, time: now() - t0, reason: 'block' };
       }
 
-      // 3. VCF（无敌模式算得更深）
+      // 3. VCF（无敌模式算得更深；30 秒长考时再翻倍）
       vcfNodes = 0;
-      if (strong) vcfCap = 20000;
-      var vcfMove = vcf(color, strong ? 18 : 14);
+      var longThink = timeMs >= 20000;
+      if (strong) vcfCap = longThink ? 60000 : 20000;
+      var vcfMove = vcf(color, strong ? (longThink ? 22 : 18) : 14);
       if (strong) vcfCap = 6000;
       if (vcfMove >= 0) {
         return { move: vcfMove, score: WIN_SCORE, depth: 0, nodes: vcfNodes, time: now() - t0, reason: 'vcf' };
@@ -521,10 +522,11 @@
       //     比旧的「发现危险就直接返回浅层着法」高明：这里只缩小根节点范围，后面照样跑完整搜索。
       if (stoneCount >= 10 && now() < deadline) {
         var oppS = otherColor(color);
-        var wide = genMoves(color, timeMs >= 2500 ? 24 : (timeMs >= 800 ? 18 : 14));
+        var wide = genMoves(color, longThink ? 26 : (timeMs >= 2500 ? 24 : (timeMs >= 800 ? 18 : 14)));
         var safeList = [];
         var savedCapS = vcfCap;
-        vcfCap = timeMs >= 2500 ? 1500 : (timeMs >= 800 ? 800 : 300);
+        vcfCap = longThink ? 6000 : (timeMs >= 2500 ? 1500 : (timeMs >= 800 ? 800 : 300));
+        var oppVcfDepth = longThink ? 20 : 14;
         for (var wi = 0; wi < wide.length && now() < deadline; wi++) {
           var wp = wide[wi].p;
           make(wp, color);
@@ -535,7 +537,7 @@
             safeMove = false;                       // 让对手两个成五点 = 两步后必输
           } else {
             vcfNodes = 0;
-            safeMove = vcf(oppS, 14) < 0;           // 对手还能连环冲四杀 = 不要
+            safeMove = vcf(oppS, oppVcfDepth) < 0;   // 对手还能连环冲四杀 = 不要
           }
           unmake();
           if (safeMove) safeList.push(wp);
