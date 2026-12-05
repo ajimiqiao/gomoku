@@ -511,13 +511,9 @@
         return { move: ow[0], score: 0, depth: 1, nodes: 0, time: now() - t0, reason: 'block' };
       }
       if (ow.length > 1) {
-        // doomed anyway, but block the most valuable one
-        var bestB = ow[0], bestS = -1;
-        for (var b = 0; b < ow.length; b++) {
-          var sc = pointScore(ow[b], color);
-          if (sc > bestS) { bestS = sc; bestB = ow[b]; }
-        }
-        return { move: bestB, score: -WIN_SCORE, depth: 1, nodes: 0, time: now() - t0, reason: 'block' };
+        // 对手有两个成五点（活四 / 双四）：我这一手挡得住一个、挡不住两个，必输。
+        // 不烧时间，直接认输（自己能不能先成五上面已经查过了）。
+        return { move: -1, resign: ow[0], score: -WIN_SCORE, depth: 1, nodes: 0, time: now() - t0, reason: 'lost' };
       }
 
       // 3. VCF（无敌模式算得更深；30 秒长考时再翻倍）
@@ -539,7 +535,9 @@
         var savedCapS = vcfCap;
         vcfCap = longThink ? 6000 : (timeMs >= 2500 ? 1500 : (timeMs >= 800 ? 800 : 300));
         var oppVcfDepth = longThink ? 20 : 14;
-        for (var wi = 0; wi < wide.length && now() < deadline; wi++) {
+        var checkedAll = true;
+        for (var wi = 0; wi < wide.length; wi++) {
+          if (now() >= deadline) { checkedAll = false; break; }
           var wp = wide[wi].p;
           make(wp, color);
           var safeMove;
@@ -556,6 +554,17 @@
         }
         vcfCap = savedCapS;
         if (safeList.length > 0 && safeList.length < wide.length) rootFilter = safeList;
+
+        // 3.2 认输判定：我把所有像样的着法都试过了，每一个走完对手都还能连环冲四杀
+        //     （四、四三、三三、2+2 一类的连杀），而我自己连一个冲四都做不出来去抢节奏
+        //     → 这盘已经没救，不必再烧时间，直接投子。
+        //     注意判据是「我走完之后」，不是「现在」——现在轮到我走，我这一手还有机会拆掉他的杀。
+        if (checkedAll && safeList.length === 0 && fourMoves(color, 1).length === 0) {
+          return {
+            move: -1, resign: wide.length ? wide[0].p : -1,
+            score: -WIN_SCORE, depth: 1, nodes: vcfNodes, time: now() - t0, reason: 'lost'
+          };
+        }
       }
 
       // 3.5 开局多样：前几手在启发分最好的几个点里随机挑一个，避免每局一模一样
